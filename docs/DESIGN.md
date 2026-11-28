@@ -353,13 +353,32 @@ client can't parse are simply events it never subscribed to) and `pkg/agentforge
 `WithEvents` — plus one `Config.Logger` line, matching §13's per-transition logging
 convention.
 
-**Phasing.** `on_overflow: compact` — LLM-generated summarization — is validated as a
-real value (`config.ContextConfig.validate`) but rejected at load time with "not yet
-supported," the same ground-rule-3 shape as `transport: http`'s rejection in
-`MCPServer.validate`, rather than silently behaving like `truncate`. It would need to
-persist the summary it generates (ground rule 1: a resumed run must rebuild the same
-request it would have built before the restart, and a summary recomputed after a
-restart would differ) — a real schema migration past `schemaVersion` 3, unlike §16's
-deliberately empty one, since there's an actual column to add this time. `truncate`
-and `fail` ship first because neither needs that: `truncate` is purely a function of
-what `ListMessages` already returns, computed fresh every turn.
+**`on_overflow: compact`.** LLM-generated summarization, built on top of `truncate`
+rather than beside it. `Engine.compactHistory` (`internal/runtime/compact.go`) runs ahead
+of `enforceContextBudget`: it applies the run's latest stored summary, and only if the
+result is still over budget does it write a new one. `summaryCut` picks the newest message
+boundary that keeps `minProtectedUnits` units out of the summary, leaves the very first
+message alone, and is followed by an assistant message. The last condition is what lets
+`applySummary` fold the summary into the *first* user message as an extra text block
+instead of inserting a message of its own: the request's role alternation then stays
+exactly what the stored history's would be with the middle removed, which Anthropic and
+Gemini require and OpenAI/Ollama tolerate.
+
+The summary is persisted (ground rule 1) in its own table, `context_summaries`
+(schema version 4), keyed `(run_id, through_seq)` — a table rather than a column on
+`runs` because summaries stack: a later one is written from the earlier summary plus the
+messages after it, and the highest `through_seq` wins. It is saved *before* it is applied,
+and rows are append-only, so a resumed run rebuilds the request the interrupted one sent
+instead of paying for a different summary. `messages` is never touched; `runs get` still
+shows everything.
+
+The summarizer is the agent's own provider and model, called once with no tools and the
+older history rendered as a plain-text transcript in a single user message (each tool
+input/result clipped to 2000 bytes so the summarization request itself can't overflow).
+Handing it the history as real turns would reintroduce the tool_use/tool_result pairing
+constraint for no benefit. Any failure — no eligible cut, the call, the save — logs and
+falls through to `fitHistory`, so compact is `truncate` plus a best-effort upgrade and
+never fails a run `truncate` would have fit; a stored summary that doesn't fit the history
+it's applied to is ignored the same way, since failing would fail identically on every
+resume. Known gaps: the summarizer's token usage isn't recorded against the run, and
+`on_overflow: compact` has no separate summarizer-model setting.
