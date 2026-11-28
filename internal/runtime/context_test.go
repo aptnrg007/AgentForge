@@ -9,6 +9,7 @@ import (
 
 	"github.com/aptnrg007/AgentForge/internal/message"
 	"github.com/aptnrg007/AgentForge/internal/provider"
+	"github.com/aptnrg007/AgentForge/internal/store"
 )
 
 // toolUseMsg + toolResultMsg build one assistant/tool_result pair — the
@@ -424,5 +425,175 @@ func TestEngine_onOverflowFailEndsRunWithoutCallingProvider(t *testing.T) {
 	}
 	if run.Error == nil || !strings.Contains(*run.Error, "context budget") || !strings.Contains(*run.Error, "limit 10") {
 		t.Errorf("run.Error = %v, want it to name the budget (limit 10) and the estimate", run.Error)
+	}
+}
+
+// --- applySummary / stored summaries ---
+
+// summaryHistory is user, then three assistant/tool pairs: seqs 1, then
+// (2,3) (4,5) (6,7). A summary may end at 3 or 5 — unit boundaries
+// followed by an assistant message — but not at 2 (mid-pair).
+func summaryHistory() []message.Message {
+	msgs := []message.Message{textMsg(message.RoleUser, "investigate")}
+	for _, id := range []string{"a", "b", "c"} {
+		msgs = append(msgs, toolUseMsg(id, 5), toolResultMsg(id, 50))
+	}
+	return msgs
+}
+
+func TestApplySummary_foldsIntoFirstMessageAndKeepsTail(t *testing.T) {
+	msgs := summaryHistory()
+	got, err := applySummary(msgs, &store.ContextSummary{ThroughSeq: 5, Text: "found X"})
+	if err != nil {
+		t.Fatalf("applySummary: %v", err)
+	}
+	if len(got) != 3 { // first + the (6,7) pair
+		t.Fatalf("got %d messages, want 3", len(got))
+	}
+	if got[0].Role != message.RoleUser || len(got[0].Content) != 2 {
+		t.Fatalf("first message = %+v, want user with original text plus summary block", got[0])
+	}
+	if got[0].Content[0].Text != "investigate" || !strings.Contains(got[0].Content[1].Text, "found X") ||
+		!strings.HasPrefix(got[0].Content[1].Text, summaryMarker) {
+		t.Errorf("first message blocks = %+v", got[0].Content)
+	}
+	if got[1].Role != message.RoleAssistant || got[2].Role != message.RoleTool {
+		t.Errorf("tail roles = %s, %s; want assistant, tool", got[1].Role, got[2].Role)
+	}
+	if len(msgs[0].Content) != 1 {
+		t.Error("applySummary modified its input")
+	}
+
+	again, _ := applySummary(msgs, &store.ContextSummary{ThroughSeq: 5, Text: "found X"})
+	if estimateTokens(again) != estimateTokens(got) {
+		t.Error("applySummary is not deterministic")
+	}
+}
+
+func TestApplySummary_rejectsSummariesThatDoNotFit(t *testing.T) {
+	msgs := summaryHistory()
+	for name, seq := range map[string]int{
+		"covers only the first message": 1,
+		"splits a tool pair":            2,
+		"leaves nothing":                7,
+		"beyond history":                99,
+	} {
+		if _, err := applySummary(msgs, &store.ContextSummary{ThroughSeq: seq, Text: "s"}); err == nil {
+			t.Errorf("%s (through_seq %d): expected an error", name, seq)
+		}
+	}
+
+	// A user message right after the cut would sit directly after the
+	// (also user) first message.
+	chat := []message.Message{
+		textMsg(message.RoleUser, "hi"),
+		textMsg(message.RoleAssistant, "hello"),
+		textMsg(message.RoleUser, "more"),
+		textMsg(message.RoleAssistant, "ok"),
+	}
+	if _, err := applySummary(chat, &store.ContextSummary{ThroughSeq: 2, Text: "s"}); err == nil {
+		t.Error("cut followed by a user message: expected an error")
+	}
+	if _, err := applySummary(chat, &store.ContextSummary{ThroughSeq: 3, Text: "s"}); err != nil {
+		t.Errorf("cut followed by an assistant message: %v", err)
+	}
+}
+
+func TestEngine_storedSummaryShapesRequestAndLeavesHistoryAlone(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, filepath.Join(t.TempDir(), "test.db"))
+
+	fp := &fakeProvider{responses: []*provider.Response{textResponse("done")}}
+	eng := NewEngine(st, fp, Config{
+		AgentName: "a", Model: "m", MaxTurns: 10,
+		Context: ContextPolicy{MaxInputTokens: 100000, OnOverflow: "compact"},
+	})
+
+	runID := "run-summary"
+	if err := eng.NewRun(ctx, runID, "please investigate"); err != nil {
+		t.Fatalf("NewRun: %v", err)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := st.AppendMessage(ctx, runID, toolUseMsg(id, 5)); err != nil {
+			t.Fatalf("seed tool_use: %v", err)
+		}
+		if _, err := st.AppendMessage(ctx, runID, toolResultMsg(id, 50)); err != nil {
+			t.Fatalf("seed tool_result: %v", err)
+		}
+	}
+	if err := st.SaveContextSummary(ctx, runID, 5, "earlier findings"); err != nil {
+		t.Fatalf("SaveContextSummary: %v", err)
+	}
+
+	if _, err := eng.Step(ctx, runID); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	sent := fp.requests[0].Messages
+	if len(sent) != 3 {
+		t.Fatalf("provider received %d messages, want 3 (first+summary, then the last pair)", len(sent))
+	}
+	if !strings.Contains(sent[0].Content[1].Text, "earlier findings") {
+		t.Errorf("summary missing from first message: %+v", sent[0].Content)
+	}
+
+	stored, err := st.ListMessages(ctx, runID)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(stored) != 8 || len(stored[0].Content) != 1 { // 7 seeded + the new assistant reply
+		t.Errorf("stored history was altered: %d messages, first has %d blocks", len(stored), len(stored[0].Content))
+	}
+}
+
+func TestEngine_storedSummaryIgnoredUnlessCompact(t *testing.T) {
+	for _, onOverflow := range []string{"", "truncate", "fail"} {
+		ctx := context.Background()
+		st := openTestStore(t, filepath.Join(t.TempDir(), "test.db"))
+		fp := &fakeProvider{responses: []*provider.Response{textResponse("done")}}
+		eng := NewEngine(st, fp, Config{
+			AgentName: "a", Model: "m", MaxTurns: 10,
+			Context: ContextPolicy{MaxInputTokens: 100000, OnOverflow: onOverflow},
+		})
+		if err := eng.NewRun(ctx, "r", "go"); err != nil {
+			t.Fatalf("NewRun: %v", err)
+		}
+		for _, id := range []string{"a", "b"} {
+			st.AppendMessage(ctx, "r", toolUseMsg(id, 5))
+			st.AppendMessage(ctx, "r", toolResultMsg(id, 50))
+		}
+		if err := st.SaveContextSummary(ctx, "r", 3, "s"); err != nil {
+			t.Fatalf("SaveContextSummary: %v", err)
+		}
+		if _, err := eng.Step(ctx, "r"); err != nil {
+			t.Fatalf("Step: %v", err)
+		}
+		if got := len(fp.requests[0].Messages); got != 5 {
+			t.Errorf("on_overflow %q: provider received %d messages, want the full 5", onOverflow, got)
+		}
+	}
+}
+
+func TestEngine_misfitStoredSummaryIsIgnored(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t, filepath.Join(t.TempDir(), "test.db"))
+	fp := &fakeProvider{responses: []*provider.Response{textResponse("done")}}
+	eng := NewEngine(st, fp, Config{
+		AgentName: "a", Model: "m", MaxTurns: 10,
+		Context: ContextPolicy{MaxInputTokens: 100000, OnOverflow: "compact"},
+	})
+	if err := eng.NewRun(ctx, "r", "go"); err != nil {
+		t.Fatalf("NewRun: %v", err)
+	}
+	st.AppendMessage(ctx, "r", toolUseMsg("a", 5))
+	st.AppendMessage(ctx, "r", toolResultMsg("a", 50))
+	if err := st.SaveContextSummary(ctx, "r", 2, "splits the pair"); err != nil {
+		t.Fatalf("SaveContextSummary: %v", err)
+	}
+	state, err := eng.Step(ctx, "r")
+	if err != nil || state != StateCompleted {
+		t.Fatalf("Step = %s, %v; want completed with the bad summary ignored", state, err)
+	}
+	if got := len(fp.requests[0].Messages); got != 3 {
+		t.Errorf("provider received %d messages, want the full 3", got)
 	}
 }

@@ -722,6 +722,10 @@ func (e *Engine) stepModel(ctx context.Context, run *store.Run) (State, error) {
 	if err != nil {
 		return "", err
 	}
+	msgs, err = e.applyStoredSummary(ctx, run, msgs)
+	if err != nil {
+		return "", err
+	}
 	fitted, cbState, cbErr, done := e.enforceContextBudget(ctx, run, msgs)
 	if done {
 		return cbState, cbErr
