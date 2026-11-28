@@ -17,8 +17,8 @@ const (
 	// EventToolResult reports a tool call's outcome, including a denied
 	// call's synthesized error result.
 	EventToolResult EventKind = "tool_result"
-	// EventCompaction reports that stepModel shrank or dropped part of
-	// the message history to fit limits.context.max_input_tokens before
+	// EventCompaction reports that stepModel shrank, dropped or
+	// summarized part of the message history to fit limits.context.max_input_tokens before
 	// sending it to the model — see internal/runtime/context.go. The
 	// full, untouched history stays in SQLite (ground rule 1); only the
 	// outbound request shrank.
@@ -44,4 +44,8 @@ type Event struct {
 	TokensAfter  int
 	ElidedBlocks int
 	DroppedUnits int
+	// SummarizedMessages is how many messages on_overflow: compact just
+	// replaced with a newly written summary; 0 for a truncate-style
+	// compaction, which sets ElidedBlocks/DroppedUnits instead.
+	SummarizedMessages int
 }

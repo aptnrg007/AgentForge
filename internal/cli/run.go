@@ -192,6 +192,8 @@ func runRemote(ctx context.Context, server, authToken, cfgPath, msg string, o ou
 				TokensAfter  int `json:"tokens_after"`
 				ElidedBlocks int `json:"elided_blocks"`
 				DroppedUnits int `json:"dropped_units"`
+
+				SummarizedMessages int `json:"summarized_messages"`
 			}
 			if json.Unmarshal(ev.Data, &payload) == nil {
 				ep.onEvent(runtime.Event{
@@ -200,6 +202,8 @@ func runRemote(ctx context.Context, server, authToken, cfgPath, msg string, o ou
 					TokensAfter:  payload.TokensAfter,
 					ElidedBlocks: payload.ElidedBlocks,
 					DroppedUnits: payload.DroppedUnits,
+
+					SummarizedMessages: payload.SummarizedMessages,
 				})
 			}
 		case "awaiting_approval":

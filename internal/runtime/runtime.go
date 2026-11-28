@@ -722,7 +722,7 @@ func (e *Engine) stepModel(ctx context.Context, run *store.Run) (State, error) {
 	if err != nil {
 		return "", err
 	}
-	msgs, err = e.applyStoredSummary(ctx, run, msgs)
+	msgs, err = e.compactHistory(ctx, run, msgs)
 	if err != nil {
 		return "", err
 	}

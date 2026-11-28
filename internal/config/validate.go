@@ -346,13 +346,7 @@ func (c *ContextConfig) validate() error {
 		return fmt.Errorf("max_input_tokens: must be > 0")
 	}
 	switch c.OnOverflow {
-	case "", "truncate", "fail":
-	case "compact":
-		// Ground rule 3 (fail at load time, not use time), same reasoning
-		// and same message shape as MCPServer.validate's "http" transport
-		// rejection: a typo'd or aspirational on_overflow: compact fails
-		// immediately instead of silently behaving like "truncate".
-		return fmt.Errorf("on_overflow: \"compact\" is not yet supported (only \"truncate\" and \"fail\" are)")
+	case "", "truncate", "fail", "compact":
 	default:
 		return fmt.Errorf("on_overflow: unknown value %q", c.OnOverflow)
 	}

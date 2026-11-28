@@ -260,6 +260,23 @@ limits:
 	}
 }
 
+func TestLimitsContextAcceptsCompact(t *testing.T) {
+	cfg, err := Parse([]byte(`
+name: ok
+model: {provider: ollama, name: foo}
+limits:
+  context:
+    max_input_tokens: 100000
+    on_overflow: compact
+`))
+	if err != nil {
+		t.Fatalf("expected on_overflow: compact to load: %v", err)
+	}
+	if cfg.Limits.Context == nil || cfg.Limits.Context.OnOverflow != "compact" {
+		t.Fatalf("Limits.Context = %+v, want on_overflow compact", cfg.Limits.Context)
+	}
+}
+
 func TestValidationErrors(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -793,23 +810,6 @@ limits:
     on_overflow: sometimes
 `,
 			wantErr: `on_overflow: unknown value "sometimes"`,
-		},
-		{
-			// compact is a real, documented value — ContextConfig.OnOverflow
-			// says so — but not yet implemented (see
-			// internal/runtime/context.go). Ground rule 3: rejected at load
-			// time, same shape as the "http" mcp transport case above, not
-			// left to silently behave like "truncate".
-			name: "context on_overflow compact is not yet supported",
-			yaml: `
-name: bad
-model: {provider: ollama, name: foo}
-limits:
-  context:
-    max_input_tokens: 1000
-    on_overflow: compact
-`,
-			wantErr: `"compact" is not yet supported`,
 		},
 		{
 			name: "unknown key under limits.context",
