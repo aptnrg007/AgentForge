@@ -307,33 +307,6 @@ func applySummary(msgs []message.Message, sum *store.ContextSummary) ([]message.
 	return out, nil
 }
 
-// applyStoredSummary substitutes the run's latest stored summary, if
-// any, into msgs. It does nothing unless limits.context is on with
-// on_overflow: compact, so every other configuration never even queries
-// for summaries. A stored summary that doesn't fit the history is logged
-// and ignored rather than failing the run: resuming would rebuild the
-// same request and fail identically forever.
-func (e *Engine) applyStoredSummary(ctx context.Context, run *store.Run, msgs []message.Message) ([]message.Message, error) {
-	pol := e.cfg.Context
-	if pol.MaxInputTokens <= 0 || pol.OnOverflow != "compact" {
-		return msgs, nil
-	}
-	sum, err := e.store.LatestContextSummary(ctx, run.ID)
-	if err != nil {
-		return nil, err
-	}
-	if sum == nil {
-		return msgs, nil
-	}
-	applied, err := applySummary(msgs, sum)
-	if err != nil {
-		e.logger.Warn("runtime: ignoring stored context summary that doesn't fit the run's history",
-			"run_id", run.ID, "through_seq", sum.ThroughSeq, "error", err)
-		return msgs, nil
-	}
-	return applied, nil
-}
-
 // enforceContextBudget applies e.cfg.Context to msgs ahead of a provider
 // call. done reports whether stepModel should return (state, err)
 // immediately without ever calling the provider — true only for

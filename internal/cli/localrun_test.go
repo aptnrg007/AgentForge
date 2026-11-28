@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -294,5 +295,21 @@ func TestApproveThenDriveExecutesAndCompletes(t *testing.T) {
 	}
 	if got.State != string(runtime.StateCompleted) {
 		t.Fatalf("expected completed, got %s (error=%v)", got.State, got.Error)
+	}
+}
+
+func TestEventPrinterCompaction(t *testing.T) {
+	var buf bytes.Buffer
+	p := &eventPrinter{w: &buf}
+
+	p.onEvent(runtime.Event{Kind: runtime.EventCompaction, TokensBefore: 3000, TokensAfter: 1200, SummarizedMessages: 8})
+	if got := buf.String(); !strings.Contains(got, "summarized 8 earlier message(s)") || !strings.Contains(got, "3000 -> 1200") {
+		t.Errorf("summary compaction line = %q", got)
+	}
+
+	buf.Reset()
+	p.onEvent(runtime.Event{Kind: runtime.EventCompaction, TokensBefore: 3000, TokensAfter: 1200, ElidedBlocks: 2, DroppedUnits: 1})
+	if got := buf.String(); !strings.Contains(got, "2 block(s) elided") || strings.Contains(got, "summarized") {
+		t.Errorf("truncate compaction line = %q", got)
 	}
 }

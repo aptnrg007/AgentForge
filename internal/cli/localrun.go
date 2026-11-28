@@ -49,6 +49,11 @@ func (p *eventPrinter) onEvent(ev runtime.Event) {
 		fmt.Fprintf(p.w, "%s[%s]: %s\n", label, ev.ToolName, ev.Result)
 	case runtime.EventCompaction:
 		p.endLine()
+		if ev.SummarizedMessages > 0 {
+			fmt.Fprintf(p.w, "context: summarized %d earlier message(s) to fit budget (%d -> %d est. tokens)\n",
+				ev.SummarizedMessages, ev.TokensBefore, ev.TokensAfter)
+			return
+		}
 		fmt.Fprintf(p.w, "context: compacted history to fit budget (%d -> %d est. tokens, %d block(s) elided, %d turn(s) dropped)\n",
 			ev.TokensBefore, ev.TokensAfter, ev.ElidedBlocks, ev.DroppedUnits)
 	}

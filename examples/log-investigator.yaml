@@ -69,3 +69,9 @@ tool_policy:
 limits:
   max_turns: 12
   max_tokens: 2048
+  # A long search/window loop piles up grep output. Rather than dropping the
+  # oldest results, have the model summarize them once the request nears
+  # this (estimated) size — see README "Context budget".
+  context:
+    max_input_tokens: 6000
+    on_overflow: compact

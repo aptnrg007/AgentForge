@@ -77,6 +77,8 @@ func (s *Server) handleStreamAgent(w http.ResponseWriter, r *http.Request) {
 				TokensAfter:  ev.TokensAfter,
 				ElidedBlocks: ev.ElidedBlocks,
 				DroppedUnits: ev.DroppedUnits,
+
+				SummarizedMessages: ev.SummarizedMessages,
 			})
 		}
 	})

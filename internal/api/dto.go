@@ -142,6 +142,9 @@ type compactionEvent struct {
 	TokensAfter  int `json:"tokens_after"`
 	ElidedBlocks int `json:"elided_blocks"`
 	DroppedUnits int `json:"dropped_units"`
+	// SummarizedMessages is set instead of the two above by
+	// on_overflow: compact — see runtime.Event.
+	SummarizedMessages int `json:"summarized_messages,omitempty"`
 }
 
 type awaitingApprovalEvent struct {

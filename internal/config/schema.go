@@ -160,9 +160,10 @@ type ContextConfig struct {
 	// OnOverflow is "truncate" (default, empty) — shrink/drop the oldest
 	// history until the estimate fits — or "fail", which ends the run
 	// immediately with an error naming the budget and the estimate
-	// instead of attempting to fit it. "compact" (LLM-generated
-	// summarization) is validated but not yet implemented — see
-	// ContextConfig.validate.
+	// instead of attempting to fit it. "compact" has the agent's own
+	// model summarize the older history (see internal/runtime/compact.go),
+	// persists the summary, and falls back to "truncate" for any turn
+	// where summarizing fails.
 	OnOverflow string `json:"on_overflow,omitempty"`
 }
 
