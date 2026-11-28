@@ -558,8 +558,8 @@ func TestEngine_storedSummaryIgnoredUnlessCompact(t *testing.T) {
 			t.Fatalf("NewRun: %v", err)
 		}
 		for _, id := range []string{"a", "b"} {
-			st.AppendMessage(ctx, "r", toolUseMsg(id, 5))
-			st.AppendMessage(ctx, "r", toolResultMsg(id, 50))
+			mustAppend(t, st, "r", toolUseMsg(id, 5))
+			mustAppend(t, st, "r", toolResultMsg(id, 50))
 		}
 		if err := st.SaveContextSummary(ctx, "r", 3, "s"); err != nil {
 			t.Fatalf("SaveContextSummary: %v", err)
@@ -584,8 +584,8 @@ func TestEngine_misfitStoredSummaryIsIgnored(t *testing.T) {
 	if err := eng.NewRun(ctx, "r", "go"); err != nil {
 		t.Fatalf("NewRun: %v", err)
 	}
-	st.AppendMessage(ctx, "r", toolUseMsg("a", 5))
-	st.AppendMessage(ctx, "r", toolResultMsg("a", 50))
+	mustAppend(t, st, "r", toolUseMsg("a", 5))
+	mustAppend(t, st, "r", toolResultMsg("a", 50))
 	if err := st.SaveContextSummary(ctx, "r", 2, "splits the pair"); err != nil {
 		t.Fatalf("SaveContextSummary: %v", err)
 	}

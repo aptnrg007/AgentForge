@@ -63,6 +63,13 @@ func compactFixture(t *testing.T, fp provider.Provider, pairs int) (*Engine, *st
 	return eng, st, runID
 }
 
+func mustAppend(t *testing.T, st *store.Store, runID string, msg message.Message) {
+	t.Helper()
+	if _, err := st.AppendMessage(context.Background(), runID, msg); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+}
+
 func appendPairs(t *testing.T, st *store.Store, runID string, from, n int) {
 	t.Helper()
 	ctx := context.Background()
@@ -238,8 +245,8 @@ func TestEngine_compactWithNothingEligibleTruncatesWithoutACall(t *testing.T) {
 	// Two huge pairs: over budget, but both are protected tail.
 	eng, st, runID := compactFixture(t, fp, 0)
 	for _, id := range []string{"x", "y"} {
-		st.AppendMessage(ctx, runID, toolUseMsg(id, 10))
-		st.AppendMessage(ctx, runID, toolResultMsg(id, 12000))
+		mustAppend(t, st, runID, toolUseMsg(id, 10))
+		mustAppend(t, st, runID, toolResultMsg(id, 12000))
 	}
 	state, err := eng.Step(ctx, runID)
 	if err != nil || state != StateCompleted {
