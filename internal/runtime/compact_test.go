@@ -139,6 +139,28 @@ func TestEngine_compactSummarizesOnOverflow(t *testing.T) {
 	}
 }
 
+func TestEngine_compactRecordsSummarizerUsageInStats(t *testing.T) {
+	ctx := context.Background()
+	sumResp := textResponse("SUMMARY-ONE")
+	sumResp.Usage = provider.Usage{InputTokens: 1234, OutputTokens: 56}
+	fp := &fakeProvider{responses: []*provider.Response{sumResp, textResponse("final answer")}}
+	eng, st, runID := compactFixture(t, fp, 6)
+
+	if state, err := eng.Step(ctx, runID); err != nil || state != StateCompleted {
+		t.Fatalf("Step = %s, %v", state, err)
+	}
+	stats, err := st.Stats(ctx, "")
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if stats.SummaryInputTokens != 1234 || stats.SummaryOutputTokens != 56 {
+		t.Errorf("summary tokens = %d/%d, want 1234/56", stats.SummaryInputTokens, stats.SummaryOutputTokens)
+	}
+	if stats.InputTokens < 1234 || stats.OutputTokens < 56 {
+		t.Errorf("total tokens in=%d out=%d must include the summarizer's", stats.InputTokens, stats.OutputTokens)
+	}
+}
+
 func TestEngine_compactReusesSummaryAndResumesIdentically(t *testing.T) {
 	ctx := context.Background()
 	fp := &fakeProvider{responses: []*provider.Response{textResponse("SUMMARY-ONE")}}

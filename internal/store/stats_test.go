@@ -127,3 +127,49 @@ func TestStatsOnEmptyStoreReportsZeroNotDivideByZero(t *testing.T) {
 		t.Fatalf("ToolFailureRate() on an empty store = %v, want 0", got)
 	}
 }
+
+func TestStatsCountsContextSummaryUsage(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	for _, agent := range []string{"agent-a", "agent-b"} {
+		if err := st.EnsureAgentExists(ctx, agent); err != nil {
+			t.Fatalf("EnsureAgentExists: %v", err)
+		}
+	}
+	for run, agent := range map[string]string{"run-a": "agent-a", "run-b": "agent-b"} {
+		if err := st.CreateRun(ctx, run, agent, "completed"); err != nil {
+			t.Fatalf("CreateRun: %v", err)
+		}
+		if _, err := st.AppendMessageWithUsage(ctx, run, message.Text(message.RoleAssistant, "ok"), 100, 10, 5); err != nil {
+			t.Fatalf("AppendMessageWithUsage: %v", err)
+		}
+	}
+	if err := st.SaveContextSummaryWithUsage(ctx, "run-a", 3, "s1", ContextSummaryUsage{InputTokens: 40, OutputTokens: 7, LatencyMS: 9}); err != nil {
+		t.Fatalf("SaveContextSummaryWithUsage: %v", err)
+	}
+	if err := st.SaveContextSummaryWithUsage(ctx, "run-a", 7, "s2", ContextSummaryUsage{InputTokens: 60, OutputTokens: 8}); err != nil {
+		t.Fatalf("SaveContextSummaryWithUsage: %v", err)
+	}
+	// Plain SaveContextSummary records zero usage.
+	if err := st.SaveContextSummary(ctx, "run-b", 3, "s3"); err != nil {
+		t.Fatalf("SaveContextSummary: %v", err)
+	}
+
+	all, err := st.Stats(ctx, "")
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if all.InputTokens != 200+100 || all.OutputTokens != 20+15 || all.SummaryInputTokens != 100 || all.SummaryOutputTokens != 15 {
+		t.Errorf("all agents: in=%d out=%d summary in=%d out=%d; want 300/35 with 100/15 from summaries",
+			all.InputTokens, all.OutputTokens, all.SummaryInputTokens, all.SummaryOutputTokens)
+	}
+
+	b, err := st.Stats(ctx, "agent-b")
+	if err != nil {
+		t.Fatalf("Stats(agent-b): %v", err)
+	}
+	if b.InputTokens != 100 || b.SummaryInputTokens != 0 {
+		t.Errorf("agent-b: in=%d summary in=%d; want 100 and 0 (agent-a's summaries must not leak in)", b.InputTokens, b.SummaryInputTokens)
+	}
+}

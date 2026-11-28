@@ -135,6 +135,9 @@ func printStats(s *store.Stats, agentFilter string) {
 	fmt.Printf("tool calls: %d total (%.1f/run), %d failed, failure rate %.1f%%\n",
 		s.TotalToolCalls, s.AvgToolCalls, s.FailedToolCalls, s.ToolFailureRate()*100)
 	fmt.Printf("tokens: %d in, %d out, %d total\n", s.InputTokens, s.OutputTokens, s.InputTokens+s.OutputTokens)
+	if s.SummaryInputTokens > 0 || s.SummaryOutputTokens > 0 {
+		fmt.Printf("  of which context summaries: %d in, %d out\n", s.SummaryInputTokens, s.SummaryOutputTokens)
+	}
 }
 
 func printRunsList(rows []runRow) {

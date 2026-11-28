@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS context_summaries (
   through_seq INTEGER NOT NULL,
   text        TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
+  -- input_tokens/output_tokens/latency_ms are what the model call that
+  -- wrote this summary cost, so `runs stats` can count it alongside the
+  -- assistant messages' usage — see Store.SaveContextSummaryWithUsage.
+  input_tokens  INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  latency_ms    INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (run_id, through_seq)
 );
 

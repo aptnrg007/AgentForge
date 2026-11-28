@@ -10,7 +10,7 @@ import (
 // created by an older binary needs migrations, below, to reach the same
 // shape — schema.sql's CREATE TABLE IF NOT EXISTS is a no-op against a
 // table that already exists, so it can't add a column to one.
-const schemaVersion = 4
+const schemaVersion = 5
 
 // migration adds a schema_version's worth of ALTER TABLE statements,
 // applied to a database that predates it. A migration's Stmts must bring
@@ -19,6 +19,11 @@ const schemaVersion = 4
 type migration struct {
 	version int
 	stmts   []string
+	// apply, if set, runs after stmts for steps plain DDL can't express —
+	// today only addColumnIfMissing, for a column schema.sql's CREATE
+	// TABLE IF NOT EXISTS has already created on a database old enough
+	// not to have had the table at all.
+	apply func(db *sql.DB) error
 }
 
 // migrations is applied in order; every entry's version must be unique
@@ -60,6 +65,55 @@ var migrations = []migration{
 		version: 4,
 		stmts:   nil,
 	},
+	{
+		// version 5 adds context_summaries' usage columns. Unlike
+		// version 4's table, a column can't come from schema.sql alone on
+		// a database that already has the table (a v4 one). But a
+		// database older than v4 gets the table, already with these
+		// columns, from schema.sql just before migrating — so a plain
+		// ALTER would fail there with "duplicate column".
+		version: 5,
+		apply: func(db *sql.DB) error {
+			for _, col := range []string{"input_tokens", "output_tokens", "latency_ms"} {
+				if err := addColumnIfMissing(db, "context_summaries", col, "INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
+}
+
+// addColumnIfMissing adds table.column with the given type/constraints
+// unless the table already has it.
+func addColumnIfMissing(db *sql.DB, table, column, ddl string) error {
+	rows, err := db.Query("SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return fmt.Errorf("store: inspect %s: %w", table, err)
+	}
+	found := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: inspect %s: %w", table, err)
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("store: inspect %s: %w", table, err)
+	}
+	rows.Close()
+	if found {
+		return nil
+	}
+	if _, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, ddl)); err != nil {
+		return fmt.Errorf("store: add %s.%s: %w", table, column, err)
+	}
+	return nil
 }
 
 // migrateSchema brings db up to schemaVersion. schema.sql has already run
@@ -96,6 +150,11 @@ func migrateSchema(db *sql.DB) error {
 		}
 		for _, stmt := range m.stmts {
 			if _, err := db.Exec(stmt); err != nil {
+				return fmt.Errorf("store: migrate to schema version %d: %w", m.version, err)
+			}
+		}
+		if m.apply != nil {
+			if err := m.apply(db); err != nil {
 				return fmt.Errorf("store: migrate to schema version %d: %w", m.version, err)
 			}
 		}

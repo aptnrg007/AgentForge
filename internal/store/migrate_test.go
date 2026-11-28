@@ -255,3 +255,52 @@ func TestOpenMigratesAPreExistingV3DatabaseWithoutSummaries(t *testing.T) {
 		t.Fatalf("SaveContextSummary on a migrated database: %v", err)
 	}
 }
+
+// TestOpenMigratesAPreExistingV4DatabaseAddingSummaryUsage covers schema
+// version 5: a v4 database's context_summaries lacks the usage columns,
+// and schema.sql's CREATE TABLE IF NOT EXISTS can't add them, so the
+// migration must — without disturbing rows already there.
+func TestOpenMigratesAPreExistingV4DatabaseAddingSummaryUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v4.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := db.Exec(schemaSQL); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	for _, stmt := range []string{
+		`DROP TABLE context_summaries`,
+		`CREATE TABLE context_summaries (
+		   run_id TEXT NOT NULL REFERENCES runs(id), through_seq INTEGER NOT NULL,
+		   text TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (run_id, through_seq))`,
+		`INSERT INTO agents (name, yaml, created_at, updated_at) VALUES ('a', 'name: a', 0, 0)`,
+		`INSERT INTO runs (id, agent_name, state, created_at, updated_at) VALUES ('r1', 'a', 'completed', 0, 0)`,
+		`INSERT INTO context_summaries (run_id, through_seq, text, created_at) VALUES ('r1', 3, 'old summary', 0)`,
+		`INSERT INTO schema_version (version) VALUES (4)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed v4 database (%s): %v", stmt, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open a v4 database: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	got, err := st.LatestContextSummary(ctx, "r1")
+	if err != nil || got == nil || got.Text != "old summary" {
+		t.Fatalf("existing summary after migration = %+v, %v", got, err)
+	}
+	if err := st.SaveContextSummaryWithUsage(ctx, "r1", 5, "new", ContextSummaryUsage{InputTokens: 1, OutputTokens: 2}); err != nil {
+		t.Fatalf("SaveContextSummaryWithUsage on a migrated database: %v", err)
+	}
+	stats, err := st.Stats(ctx, "")
+	if err != nil || stats.SummaryInputTokens != 1 || stats.SummaryOutputTokens != 2 {
+		t.Fatalf("Stats = %+v, %v; want summary tokens 1/2 (the pre-migration row counting as 0)", stats, err)
+	}
+}

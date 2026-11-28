@@ -380,5 +380,9 @@ constraint for no benefit. Any failure â€” no eligible cut, the call, the save â
 falls through to `fitHistory`, so compact is `truncate` plus a best-effort upgrade and
 never fails a run `truncate` would have fit; a stored summary that doesn't fit the history
 it's applied to is ignored the same way, since failing would fail identically on every
-resume. Known gaps: the summarizer's token usage isn't recorded against the run, and
-`on_overflow: compact` has no separate summarizer-model setting.
+resume. The summarizer call's token usage and latency are stored on the summary row itself
+(schema version 5 adds the columns, via `addColumnIfMissing` because a database older
+than v4 already gets them from `schema.sql`) and `Stats` adds them to a run's totals,
+broken out separately. A call whose result is discarded has no row to carry its usage, so
+it goes uncounted. Known gap: `on_overflow: compact` has no separate summarizer-model
+setting.

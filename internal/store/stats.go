@@ -31,8 +31,14 @@ type Stats struct {
 	FailedToolCalls int
 	AvgToolCalls    float64
 
+	// InputTokens/OutputTokens cover every model call a run made: the
+	// assistant messages' usage plus the summarizer calls
+	// on_overflow: compact made, which Summary* breaks back out.
 	InputTokens  int
 	OutputTokens int
+
+	SummaryInputTokens  int
+	SummaryOutputTokens int
 }
 
 // SuccessRate is CompletedRuns/TotalRuns, or 0 for an empty Stats.
@@ -105,6 +111,18 @@ func (s *Store) Stats(ctx context.Context, agentName string) (*Stats, error) {
 	if err := s.db.QueryRowContext(ctx, tokenQuery, tokenArgs...).Scan(&stats.InputTokens, &stats.OutputTokens); err != nil {
 		return nil, fmt.Errorf("store: stats: %w", err)
 	}
+
+	summaryQuery := `
+		SELECT COALESCE(SUM(cs.input_tokens), 0), COALESCE(SUM(cs.output_tokens), 0)
+		FROM context_summaries cs JOIN runs r ON cs.run_id = r.id`
+	if agentName != "" {
+		summaryQuery += ` WHERE r.agent_name = ?`
+	}
+	if err := s.db.QueryRowContext(ctx, summaryQuery, args...).Scan(&stats.SummaryInputTokens, &stats.SummaryOutputTokens); err != nil {
+		return nil, fmt.Errorf("store: stats: %w", err)
+	}
+	stats.InputTokens += stats.SummaryInputTokens
+	stats.OutputTokens += stats.SummaryOutputTokens
 
 	return &stats, nil
 }

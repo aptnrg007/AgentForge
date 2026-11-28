@@ -535,15 +535,30 @@ type ContextSummary struct {
 	CreatedAt  int64
 }
 
+// ContextSummaryUsage is what the model call that wrote a summary cost —
+// plain ints, like AppendMessageWithUsage's, so this package needn't
+// depend on internal/provider.
+type ContextSummaryUsage struct {
+	InputTokens  int
+	OutputTokens int
+	LatencyMS    int64
+}
+
 // SaveContextSummary persists a summary covering messages 1..throughSeq
 // of runID. Saving the same (run, throughSeq) twice is an error: a
 // summary is append-only, so a resumed run rebuilds the identical
 // request it would have before the restart.
 func (s *Store) SaveContextSummary(ctx context.Context, runID string, throughSeq int, text string) error {
+	return s.SaveContextSummaryWithUsage(ctx, runID, throughSeq, text, ContextSummaryUsage{})
+}
+
+// SaveContextSummaryWithUsage is SaveContextSummary plus the usage of the
+// model call that produced text, which Stats counts toward a run's tokens.
+func (s *Store) SaveContextSummaryWithUsage(ctx context.Context, runID string, throughSeq int, text string, u ContextSummaryUsage) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO context_summaries (run_id, through_seq, text, created_at)
-		VALUES (?, ?, ?, ?)
-	`, runID, throughSeq, text, now())
+		INSERT INTO context_summaries (run_id, through_seq, text, created_at, input_tokens, output_tokens, latency_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, runID, throughSeq, text, now(), u.InputTokens, u.OutputTokens, u.LatencyMS)
 	if err != nil {
 		return fmt.Errorf("store: save context summary for run %s: %w", runID, err)
 	}

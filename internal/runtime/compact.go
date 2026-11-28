@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aptnrg007/AgentForge/internal/message"
@@ -71,12 +72,12 @@ func (e *Engine) compactHistory(ctx context.Context, run *store.Run, raw []messa
 		return applied, nil
 	}
 
-	text, err := e.summarize(ctx, raw, sum, prevThrough, cut)
+	text, usage, err := e.summarize(ctx, raw, sum, prevThrough, cut)
 	if err != nil {
 		e.logger.Warn("runtime: summarizing history failed, falling back to truncation", "run_id", run.ID, "error", err)
 		return applied, nil
 	}
-	if err := e.store.SaveContextSummary(ctx, run.ID, cut, text); err != nil {
+	if err := e.store.SaveContextSummaryWithUsage(ctx, run.ID, cut, text, usage); err != nil {
 		e.logger.Warn("runtime: saving context summary failed, falling back to truncation", "run_id", run.ID, "error", err)
 		return applied, nil
 	}
@@ -93,6 +94,8 @@ func (e *Engine) compactHistory(ctx context.Context, run *store.Run, raw []messa
 		"summarized_messages", cut-prevThrough,
 		"tokens_before", before,
 		"tokens_after", after,
+		"summarizer_input_tokens", usage.InputTokens,
+		"summarizer_output_tokens", usage.OutputTokens,
 	)
 	e.emit(Event{
 		Kind:               EventCompaction,
@@ -127,7 +130,7 @@ func summaryCut(msgs []message.Message, prevThrough int) int {
 // prev, the earlier summary, if any. The history goes in as one
 // transcript message rather than as real turns, so the summarizer sees
 // no tool_use/tool_result pairing to get wrong and is offered no tools.
-func (e *Engine) summarize(ctx context.Context, raw []message.Message, prev *store.ContextSummary, prevThrough, cut int) (string, error) {
+func (e *Engine) summarize(ctx context.Context, raw []message.Message, prev *store.ContextSummary, prevThrough, cut int) (string, store.ContextSummaryUsage, error) {
 	var b strings.Builder
 	b.WriteString("Original request:\n")
 	b.WriteString(messageText(raw[0]))
@@ -138,6 +141,7 @@ func (e *Engine) summarize(ctx context.Context, raw []message.Message, prev *sto
 	b.WriteString("\n\nConversation to summarize:\n")
 	b.WriteString(renderTranscript(raw[prevThrough:cut]))
 
+	callStart := time.Now()
 	resp, err := e.provider.Complete(ctx, provider.Request{
 		Model:     e.cfg.Model,
 		System:    summarizerSystem,
@@ -147,7 +151,15 @@ func (e *Engine) summarize(ctx context.Context, raw []message.Message, prev *sto
 		Think:     e.cfg.Think,
 	})
 	if err != nil {
-		return "", err
+		return "", store.ContextSummaryUsage{}, err
+	}
+	// Usage is returned even when the text turns out unusable below: the
+	// call was still paid for, though a summary that isn't saved has no
+	// row to record it on.
+	usage := store.ContextSummaryUsage{
+		InputTokens:  resp.Usage.InputTokens,
+		OutputTokens: resp.Usage.OutputTokens,
+		LatencyMS:    time.Since(callStart).Milliseconds(),
 	}
 	var out strings.Builder
 	for _, blk := range resp.Content {
@@ -157,9 +169,9 @@ func (e *Engine) summarize(ctx context.Context, raw []message.Message, prev *sto
 	}
 	text := strings.TrimSpace(out.String())
 	if text == "" {
-		return "", fmt.Errorf("summarizer returned no text")
+		return "", usage, fmt.Errorf("summarizer returned no text")
 	}
-	return text, nil
+	return text, usage, nil
 }
 
 func messageText(m message.Message) string {
