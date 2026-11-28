@@ -112,3 +112,45 @@ func TestListRunsRespectsLimit(t *testing.T) {
 		t.Fatalf("expected limit=2 to cap at 2 runs, got %d", len(runs))
 	}
 }
+
+func TestContextSummaries(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if err := st.EnsureAgentExists(ctx, "a"); err != nil {
+		t.Fatalf("EnsureAgentExists: %v", err)
+	}
+	if err := st.CreateRun(ctx, "r1", "a", "ready_for_model"); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	got, err := st.LatestContextSummary(ctx, "r1")
+	if err != nil || got != nil {
+		t.Fatalf("LatestContextSummary on a run with none = %+v, %v; want nil, nil", got, err)
+	}
+
+	if err := st.SaveContextSummary(ctx, "r1", 4, "first"); err != nil {
+		t.Fatalf("SaveContextSummary: %v", err)
+	}
+	if err := st.SaveContextSummary(ctx, "r1", 9, "second"); err != nil {
+		t.Fatalf("SaveContextSummary: %v", err)
+	}
+	got, err = st.LatestContextSummary(ctx, "r1")
+	if err != nil {
+		t.Fatalf("LatestContextSummary: %v", err)
+	}
+	if got == nil || got.ThroughSeq != 9 || got.Text != "second" || got.RunID != "r1" {
+		t.Fatalf("LatestContextSummary = %+v, want through_seq 9, text %q", got, "second")
+	}
+
+	if err := st.SaveContextSummary(ctx, "r1", 9, "dup"); err == nil {
+		t.Fatal("SaveContextSummary for an existing (run, through_seq): expected an error")
+	}
+	if err := st.SaveContextSummary(ctx, "no-such-run", 1, "x"); err == nil {
+		t.Fatal("SaveContextSummary for an unknown run: expected a foreign-key error")
+	}
+
+	other, err := st.LatestContextSummary(ctx, "other")
+	if err != nil || other != nil {
+		t.Fatalf("LatestContextSummary for another run = %+v, %v; want nil, nil", other, err)
+	}
+}

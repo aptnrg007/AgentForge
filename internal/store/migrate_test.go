@@ -208,3 +208,50 @@ func TestMigrationsAreOrderedAndReachSchemaVersion(t *testing.T) {
 		t.Fatalf("last migration targets version %d, want schemaVersion %d", last, schemaVersion)
 	}
 }
+
+// TestOpenMigratesAPreExistingV3DatabaseWithoutSummaries covers the
+// version 4 entry: a v3 database has no context_summaries table, and
+// schema.sql's CREATE TABLE IF NOT EXISTS (which runs on every Open)
+// must add it, with the version landing on schemaVersion.
+func TestOpenMigratesAPreExistingV3DatabaseWithoutSummaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v3.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := db.Exec(schemaSQL); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	if _, err := db.Exec("DROP TABLE context_summaries"); err != nil {
+		t.Fatalf("drop context_summaries to simulate a v3 database: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO schema_version (version) VALUES (3)"); err != nil {
+		t.Fatalf("seed schema_version: %v", err)
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open a v3 database: %v", err)
+	}
+	defer st.Close()
+
+	var version int
+	if err := st.db.QueryRow("SELECT version FROM schema_version").Scan(&version); err != nil {
+		t.Fatalf("read schema_version after Open: %v", err)
+	}
+	if version != schemaVersion {
+		t.Fatalf("schema_version = %d after Open, want %d", version, schemaVersion)
+	}
+
+	ctx := context.Background()
+	if err := st.EnsureAgentExists(ctx, "a"); err != nil {
+		t.Fatalf("EnsureAgentExists: %v", err)
+	}
+	if err := st.CreateRun(ctx, "r1", "a", "ready_for_model"); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if err := st.SaveContextSummary(ctx, "r1", 3, "s"); err != nil {
+		t.Fatalf("SaveContextSummary on a migrated database: %v", err)
+	}
+}
