@@ -10,7 +10,7 @@ import (
 // created by an older binary needs migrations, below, to reach the same
 // shape — schema.sql's CREATE TABLE IF NOT EXISTS is a no-op against a
 // table that already exists, so it can't add a column to one.
-const schemaVersion = 3
+const schemaVersion = 4
 
 // migration adds a schema_version's worth of ALTER TABLE statements,
 // applied to a database that predates it. A migration's Stmts must bring
@@ -46,6 +46,18 @@ var migrations = []migration{
 		// (return the state unchanged) and Run would loop on it forever,
 		// since its stop set predates this state too.
 		version: 3,
+		stmts:   nil,
+	},
+	{
+		// version 4 adds the context_summaries table for
+		// limits.context.on_overflow: compact. It needs no stmts here
+		// for the same reason schema.sql alone can't add a column but
+		// can add a table: schema.sql runs on every Open, and its
+		// CREATE TABLE IF NOT EXISTS creates a table that doesn't exist
+		// yet on an older database. The entry exists so an older binary
+		// opening a database that may already hold summaries gets
+		// migrateSchema's "newer than this binary supports" error.
+		version: 4,
 		stmts:   nil,
 	},
 }

@@ -521,3 +521,49 @@ func (s *Store) ListToolCalls(ctx context.Context, runID string) ([]ToolCall, er
 	}
 	return out, rows.Err()
 }
+
+// --- context summaries ---
+
+// ContextSummary is an LLM-written stand-in for a run's messages
+// 1..ThroughSeq, produced by limits.context.on_overflow: compact. It
+// never replaces those messages in SQLite — only in the request built
+// from them.
+type ContextSummary struct {
+	RunID      string
+	ThroughSeq int
+	Text       string
+	CreatedAt  int64
+}
+
+// SaveContextSummary persists a summary covering messages 1..throughSeq
+// of runID. Saving the same (run, throughSeq) twice is an error: a
+// summary is append-only, so a resumed run rebuilds the identical
+// request it would have before the restart.
+func (s *Store) SaveContextSummary(ctx context.Context, runID string, throughSeq int, text string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO context_summaries (run_id, through_seq, text, created_at)
+		VALUES (?, ?, ?, ?)
+	`, runID, throughSeq, text, now())
+	if err != nil {
+		return fmt.Errorf("store: save context summary for run %s: %w", runID, err)
+	}
+	return nil
+}
+
+// LatestContextSummary returns the summary in force for runID — the one
+// covering the most messages — or nil, nil if the run has none.
+func (s *Store) LatestContextSummary(ctx context.Context, runID string) (*ContextSummary, error) {
+	var cs ContextSummary
+	err := s.db.QueryRowContext(ctx, `
+		SELECT run_id, through_seq, text, created_at
+		FROM context_summaries WHERE run_id = ?
+		ORDER BY through_seq DESC LIMIT 1
+	`, runID).Scan(&cs.RunID, &cs.ThroughSeq, &cs.Text, &cs.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: latest context summary for run %s: %w", runID, err)
+	}
+	return &cs, nil
+}

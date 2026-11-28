@@ -17,7 +17,7 @@ import (
 // ApprovalPolicy/ToolPolicy.
 type ContextPolicy struct {
 	MaxInputTokens int
-	OnOverflow     string // "truncate" (default, empty) | "fail"
+	OnOverflow     string // "truncate" (default, empty) | "fail" | "compact"
 }
 
 // Elision summarizes what fitHistory changed, for logging and
@@ -249,6 +249,89 @@ func fitHistory(msgs []message.Message, pol ContextPolicy) (fitted []message.Mes
 
 	el.EstimatedTokensAfter = estimateTokens(fitted)
 	return fitted, el, true
+}
+
+// summaryMarker prefixes a stored summary where applySummary folds it
+// into the request, so the model can tell it from the user's own words.
+// The leading blank line matters: the OpenAI and Ollama translators
+// concatenate a message's text blocks with no separator.
+const summaryMarker = "\n\n[Summary of the earlier conversation, condensed to fit the context budget. The messages it covers are omitted.]\n"
+
+// applySummary builds the request history for a run whose messages
+// 1..through_seq a stored summary stands in for: the original request
+// (msgs[0]) with the summary folded in as an extra text block, followed
+// by everything after through_seq. Messages are numbered from 1 with no
+// gaps (Store.AppendMessageWithUsage), so seq n is msgs[n-1].
+//
+// The summary is folded into the first message rather than inserted as a
+// message of its own so the request's role alternation — which Anthropic
+// and Gemini care about — is exactly what the stored history's would be
+// with the middle removed. It does require the first message kept after
+// the cut to be an assistant message: a user message there would sit
+// directly after the first (also user) message. through_seq must
+// therefore end a unit (splitUnits), leave at least one message after
+// it, and be followed by an assistant message. The compaction step that
+// writes summaries chooses cuts that satisfy this; an error here means a
+// stored summary doesn't fit the history it's being applied to.
+//
+// applySummary never modifies msgs and never touches SQLite.
+func applySummary(msgs []message.Message, sum *store.ContextSummary) ([]message.Message, error) {
+	n := sum.ThroughSeq
+	switch {
+	case n < 2:
+		return nil, fmt.Errorf("summary through seq %d must cover at least one message after the first", n)
+	case n >= len(msgs):
+		return nil, fmt.Errorf("summary through seq %d leaves nothing of the %d-message history to send", n, len(msgs))
+	case msgs[n].Role != message.RoleAssistant:
+		return nil, fmt.Errorf("message after summary through seq %d is %s, want assistant", n, msgs[n].Role)
+	}
+	onBoundary := false
+	for _, u := range splitUnits(msgs) {
+		if u.end == n {
+			onBoundary = true
+			break
+		}
+	}
+	if !onBoundary {
+		return nil, fmt.Errorf("summary through seq %d splits a tool_use/tool_result pair", n)
+	}
+
+	first := msgs[0]
+	content := make([]message.ContentBlock, 0, len(first.Content)+1)
+	content = append(content, first.Content...)
+	content = append(content, message.ContentBlock{Type: message.BlockText, Text: summaryMarker + sum.Text})
+
+	out := make([]message.Message, 0, 1+len(msgs)-n)
+	out = append(out, message.Message{Role: first.Role, Content: content})
+	out = append(out, msgs[n:]...)
+	return out, nil
+}
+
+// applyStoredSummary substitutes the run's latest stored summary, if
+// any, into msgs. It does nothing unless limits.context is on with
+// on_overflow: compact, so every other configuration never even queries
+// for summaries. A stored summary that doesn't fit the history is logged
+// and ignored rather than failing the run: resuming would rebuild the
+// same request and fail identically forever.
+func (e *Engine) applyStoredSummary(ctx context.Context, run *store.Run, msgs []message.Message) ([]message.Message, error) {
+	pol := e.cfg.Context
+	if pol.MaxInputTokens <= 0 || pol.OnOverflow != "compact" {
+		return msgs, nil
+	}
+	sum, err := e.store.LatestContextSummary(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	if sum == nil {
+		return msgs, nil
+	}
+	applied, err := applySummary(msgs, sum)
+	if err != nil {
+		e.logger.Warn("runtime: ignoring stored context summary that doesn't fit the run's history",
+			"run_id", run.ID, "through_seq", sum.ThroughSeq, "error", err)
+		return msgs, nil
+	}
+	return applied, nil
 }
 
 // enforceContextBudget applies e.cfg.Context to msgs ahead of a provider
